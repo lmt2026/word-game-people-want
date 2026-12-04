@@ -4,7 +4,7 @@
 // that spells a dictionary word clears, the tiles above it drop down, and the points follow
 // the word's length. The stack reaching the top ends the game.
 
-import { BOARD, MAX_LEVEL, MAX_WORD, MIN_WORD, WORDS_PER_LEVEL, fallInterval, wordPoints } from './config.js';
+import { BOARD, MAX_LEVEL, MAX_WORD, MIN_WORD, POWER_LETTERS, POWER_RAIN_CHANCE, POWER_ROW_BONUS_PER_TILE, WORDS_PER_LEVEL, comboBonus, fallInterval, wordPoints } from './config.js';
 import { WORD_SET, nextLettersFor, sampleLetter } from './words.js';
 import { randomInt } from './random.js';
 
@@ -23,9 +23,15 @@ function spawnTile(world) {
 /**
  * The next letter. Half the time, when the board holds a half-built word, the rain brings
  * a letter that continues one of them; the rest of the time it is a plain dictionary sample.
- * The game stays luck-based, but the letters you need keep showing up.
+ * The game stays luck-based, but the letters you need keep showing up. One drop in ten is a
+ * golden power letter instead: a gamble, since Q, J, X and Z are hard to place — but a word
+ * spelled with one clears its whole row.
  */
 function drawLetter(world) {
+  if (world.random() < POWER_RAIN_CHANCE) {
+    const powers = [...POWER_LETTERS];
+    return powers[randomInt(world.random, powers.length)];
+  }
   if (world.random() < 0.5) {
     const wanted = [];
     for (let row = 0; row < BOARD.rows; row += 1) {
@@ -87,10 +93,40 @@ export function findWordsInRow(grid, row) {
 export function simulatePlace(grid, col, letter) {
   const copy = grid.map((row) => row.slice());
   const row = landingRow(copy, col);
-  if (row < 0) return { words: [], points: 0 };
+  if (row < 0) return { words: [], points: 0, powerRow: false };
   copy[row][col] = letter;
-  const words = findWordsInRow(copy, row);
-  return { words, points: words.reduce((sum, w) => sum + wordPoints(w.length), 0) };
+  const found = rowClearValue(copy, row, 1);
+  if (found === null) return { words: [], points: 0, powerRow: false };
+  return { words: found.words, points: found.points, powerRow: found.powerRow };
+}
+
+/**
+ * What clearing `row` of `grid` is worth at multiplier `mult`: the words in it, their
+ * points, and the cells that would vanish. A word holding a golden power letter (Q, J, X
+ * or Z) clears the whole row, sweeping up every other tile in it for a bonus per tile.
+ * Returns null when the row holds no word.
+ */
+export function rowClearValue(grid, row, mult) {
+  const words = findWordsInRow(grid, row);
+  if (words.length === 0) return null;
+  const powerRow = words.some((word) => [...word.text].some((letter) => POWER_LETTERS.has(letter)));
+  const cells = [];
+  let points = 0;
+  for (const word of words) {
+    points += wordPoints(word.length) * mult;
+    for (let col = word.start; col < word.start + word.length; col += 1) cells.push({ row, col });
+  }
+  if (powerRow) {
+    let extra = 0;
+    for (let col = 0; col < BOARD.cols; col += 1) {
+      if (grid[row][col] !== null && !cells.some((cell) => cell.col === col)) {
+        extra += 1;
+        cells.push({ row, col });
+      }
+    }
+    points += extra * POWER_ROW_BONUS_PER_TILE * mult;
+  }
+  return { words, points, cells, powerRow };
 }
 
 export function createWorld(random) {
@@ -108,6 +144,16 @@ export function createWorld(random) {
     wordsFound: [],
     over: false,
     popups: [],
+    /** Consecutive drops that cleared a word: the combo streak (0 when the last drop cleared nothing). */
+    combo: 0,
+    /** How deep the last drop's cascade ran (1 = the drop's own clear, 2+ = chain clears). */
+    lastChain: 0,
+    /** The combo the last drop ended at, for the sound and the announcement. */
+    lastCombo: 0,
+    /** Whether the last drop cleared a whole row with a power letter. */
+    lastPower: false,
+    /** Board shake left over from the last clear, in pixels; decays to zero. */
+    shake: 0,
   };
 
   function emptyGrid() {
@@ -126,6 +172,11 @@ export function createWorld(random) {
     world.wordsFound = [];
     world.over = false;
     world.popups = [];
+    world.combo = 0;
+    world.lastChain = 0;
+    world.lastCombo = 0;
+    world.lastPower = false;
+    world.shake = 0;
     world.falling = spawnTile(world);
   }
 
@@ -143,51 +194,98 @@ export function createWorld(random) {
     }
   }
 
-  /** Clear the words in `row`, score them, and return how many cleared. */
-  function clearRow(row) {
-    const words = findWordsInRow(world.grid, row);
-    if (words.length === 0) return 0;
+  /**
+   * Clear every word on the board at multiplier `mult`, one pass: each row is read, its
+   * words vanish, and the score for the pass is returned. The board is not settled here;
+   * the caller settles and runs another pass, which is how cascades happen.
+   */
+  function clearPass(mult) {
     let points = 0;
+    let words = 0;
+    let power = false;
     const cells = [];
-    for (const word of words) {
-      points += wordPoints(word.length);
-      for (let col = word.start; col < word.start + word.length; col += 1) {
-        world.grid[row][col] = null;
-        cells.push({ row, col });
-      }
-      world.wordsFound.unshift({ text: word.text, points: wordPoints(word.length) });
+    const found = [];
+    for (let row = 0; row < BOARD.rows; row += 1) {
+      const value = rowClearValue(world.grid, row, mult);
+      if (value === null) continue;
+      points += value.points;
+      words += value.words.length;
+      power = power || value.powerRow;
+      cells.push(...value.cells);
+      found.push(...value.words.map((word) => ({ text: word.text, points: wordPoints(word.length) * mult })));
     }
+    if (words === 0) return null;
+    for (const cell of cells) world.grid[cell.row][cell.col] = null;
+    for (const word of found) world.wordsFound.unshift(word);
     if (world.wordsFound.length > 8) world.wordsFound.length = 8;
-    world.score += points;
-    world.wordsCleared += words.length;
-    world.popups.push({
-      row,
-      text: `+${points}  ${words.map((w) => w.text).join(' ')}`,
-      age: 0,
-      cells,
-    });
-    settle();
-    const level = Math.min(MAX_LEVEL, 1 + Math.floor(world.wordsCleared / WORDS_PER_LEVEL));
-    const levelled = level > world.level;
-    world.level = level;
-    return levelled ? -words.length : words.length;
+    return { points, words, power, cells, found };
   }
 
-  /** Lock the falling letter into the board, clear what it spells, and spawn the next one. */
+  /**
+   * Lock the falling letter into the board and resolve everything it sets off: the drop's
+   * own clear, then cascade passes — after each settle, tiles that fell into new words
+   * clear again, each pass paying one multiplier higher (×2, ×3, …). Words cleared on
+   * consecutive drops build the combo, which pays a bonus from the second link on; a drop
+   * that clears nothing breaks it. Returns event flags for what happened.
+   */
   function lock() {
     const tile = world.falling;
     const row = Math.max(0, Math.round(tile.row));
     world.grid[row][tile.col] = tile.letter;
-    const cleared = clearRow(row);
+    let chain = 0;
+    let totalPoints = 0;
+    let totalWords = 0;
+    let power = false;
+    let mult = 1;
+    for (;;) {
+      const pass = clearPass(mult);
+      if (pass === null) break;
+      chain += 1;
+      totalPoints += pass.points;
+      totalWords += pass.words;
+      power = power || pass.power;
+      const label = chain > 1 ? `CHAIN ×${chain}! ` : '';
+      const powerLabel = pass.power ? 'POWER ROW! ' : '';
+      world.popups.push({
+        row,
+        text: `+${pass.points}  ${label}${powerLabel}${pass.found.map((w) => w.text).join(' ')}`,
+        age: 0,
+        cells: pass.cells,
+      });
+      settle();
+      mult += 1;
+    }
+    const levelBefore = world.level;
+    if (totalWords > 0) {
+      world.combo += 1;
+      const bonus = comboBonus(world.combo, world.level);
+      if (bonus > 0) {
+        totalPoints += bonus;
+        world.popups.push({ row: Math.max(0, row - 1), text: `COMBO ×${world.combo}!  +${bonus}`, age: 0, cells: [] });
+      }
+      world.score += totalPoints;
+      world.wordsCleared += totalWords;
+      world.level = Math.min(MAX_LEVEL, 1 + Math.floor(world.wordsCleared / WORDS_PER_LEVEL));
+      world.lastChain = chain;
+      world.lastCombo = world.combo;
+      world.lastPower = power;
+      world.shake = Math.min(7, 2 + chain + (power ? 2 : 0));
+    } else {
+      world.combo = 0;
+      world.lastChain = 0;
+      world.lastCombo = 0;
+      world.lastPower = false;
+    }
     world.holdUsed = false;
     world.falling = spawnTile(world);
     // The game ends when the next letter has nowhere to fall: its column is full to the top.
     if (world.grid[0][world.falling.col] !== null) {
       world.over = true;
-      return cleared === 0 ? EVENT_OVER : EVENT_CLEAR | EVENT_OVER;
+      if (totalWords === 0) return EVENT_OVER;
+      return world.level > levelBefore ? EVENT_CLEAR | EVENT_LEVEL | EVENT_OVER : EVENT_CLEAR | EVENT_OVER;
     }
-    if (cleared < 0) return EVENT_CLEAR | EVENT_LEVEL;
-    return cleared > 0 ? EVENT_CLEAR : 0;
+    if (totalWords === 0) return 0;
+    return world.level > levelBefore ? EVENT_CLEAR | EVENT_LEVEL : EVENT_CLEAR;
   }
 
   function move(direction) {
@@ -227,6 +325,7 @@ export function createWorld(random) {
   function step(dt, direction, softDrop) {
     for (const popup of world.popups) popup.age += dt;
     world.popups = world.popups.filter((popup) => popup.age < 1.2);
+    world.shake = Math.max(0, world.shake - dt * 18);
     if (world.over || world.falling === null) return 0;
     if (direction !== 0) move(direction);
     const speed = softDrop ? fallInterval(world.level) / 6 : fallInterval(world.level);
