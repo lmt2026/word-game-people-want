@@ -30,6 +30,21 @@ export function wordPoints(length) {
   return length * length * 10;
 }
 
+/** The golden power letters: a word spelled with one of these clears its whole row. */
+export const POWER_LETTERS = new Set(['Q', 'J', 'X', 'Z']);
+/** Points per extra tile a power-letter word sweeps up when it clears a whole row. */
+export const POWER_ROW_BONUS_PER_TILE = 30;
+
+/** Combo bonus: clearing words on consecutive drops builds a combo; from the second link
+ * on, each link pays 50 × (combo − 1) × level on top of the words themselves. */
+export function comboBonus(combo, level) {
+  return combo >= 2 ? 50 * (combo - 1) * level : 0;
+}
+
+/** How often the rain deliberately brings a golden power letter (the rest of the time the
+ * letters come from the helpful rain and the dictionary sample, as before). */
+export const POWER_RAIN_CHANCE = 0.06;
+
 /** How long, in seconds, a falling tile waits before dropping one row, by level. */
 export function fallInterval(level) {
   return Math.max(0.12, 0.45 * Math.pow(0.88, level - 1));
