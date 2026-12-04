@@ -20,6 +20,14 @@ word on your board is waiting for. The skill is steering letters into place befo
 board fills. A live hint lights up the word your falling letter would finish if you
 dropped it now.
 
+Three things make a good run snowball. **Chains:** cleared tiles fall, and if they land
+spelling a new word it clears too — each chain step pays one multiplier higher (×2, ×3…).
+**Combos:** clearing a word on consecutive drops builds a combo, paying 50 × (combo − 1)
+× level from the second link on; a drop that clears nothing breaks it. **Power letters:**
+golden Q, J, X and Z rain down now and then, and a word spelled with one clears its whole
+row. The clear chime climbs in pitch with every chain and combo link, the board shakes a
+little on big clears, and the frame pulses red when the stack gets dangerously high.
+
 ## Controls
 
 - ← → / A D — steer the falling letter (hold to repeat)
