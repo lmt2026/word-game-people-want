@@ -8,7 +8,7 @@
 // ?seed=N fixes the letter rain. ?shot=start|play|end (with &seed=N) stages that scene
 // instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
 
-import { BEST_KEY, BOARD, STEP, UI } from './config.js';
+import { BEST_KEY, BOARD, STEP, UI, comboBonus } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_CLEAR, EVENT_LEVEL, EVENT_OVER, simulatePlace } from './world.js';
 import { ACTION_CONFIRM, ACTION_DROP, ACTION_HOLD, ACTION_PAUSE, createInput } from './input.js';
@@ -48,7 +48,9 @@ function saveBest(value) {
   }
 }
 
-/** The word the falling letter would finish if dropped in its column right now, if any. */
+/** The word the falling letter would finish if dropped in its column right now, if any.
+ * The points count the combo bonus this clear would earn, so the number shown is the
+ * number the player actually gets for the drop itself (a cascade after it can only add). */
 function computeHint() {
   const state = world.state;
   const falling = state.falling;
@@ -61,7 +63,31 @@ function computeHint() {
   for (const word of result.words) {
     for (let col = word.start; col < word.start + word.length; col += 1) cells.push({ row, col });
   }
-  return { cells, word: result.words.map((w) => w.text).join(' '), points: result.points };
+  if (result.powerRow) {
+    for (let col = 0; col < BOARD.cols; col += 1) {
+      if (!cells.some((cell) => cell.col === col)) cells.push({ row, col });
+    }
+  }
+  const points = result.points + comboBonus(state.combo + 1, state.level);
+  return { cells, word: result.words.map((w) => w.text).join(' '), points, powerRow: result.powerRow };
+}
+
+/** How high the clear chime should climb: one step per cascade link, combo link and power row. */
+function clearStep() {
+  const state = world.state;
+  return Math.max(0, state.lastChain - 1) + (state.lastCombo >= 2 ? 1 : 0) + (state.lastPower ? 1 : 0);
+}
+
+/** The word just found, with its chain, combo and power-row news, for the status line. */
+function clearAnnouncement() {
+  const state = world.state;
+  const parts = [];
+  if (state.wordsFound.length > 0) parts.push(`Word found: ${state.wordsFound[0].text}.`);
+  if (state.lastChain > 1) parts.push(`Chain ×${state.lastChain}!`);
+  if (state.lastCombo >= 2) parts.push(`Combo ×${state.lastCombo}!`);
+  if (state.lastPower) parts.push('Power row!');
+  parts.push(`Score ${state.score}.`);
+  return parts.join(' ');
 }
 
 function runShot(name) {
@@ -147,7 +173,11 @@ function runGame() {
     else if (actions & ACTION_DROP && screen === SCREEN_PLAY) {
       const events = world.hardDrop();
       sounds.land();
-      if (events & EVENT_CLEAR) sounds.clear(3);
+      if (events & EVENT_CLEAR) {
+        const length = world.state.wordsFound.length > 0 ? world.state.wordsFound[0].text.length : 3;
+        sounds.clear(length, clearStep());
+        announce(clearAnnouncement());
+      }
       if (events & EVENT_OVER) endGame();
       targetCol = null;
     } else if (actions & ACTION_HOLD && screen === SCREEN_PLAY) {
@@ -180,7 +210,11 @@ function runGame() {
       if (tap.x >= UI.dropButton.x && tap.x <= UI.dropButton.x + UI.dropButton.w && tap.y >= UI.dropButton.y && tap.y <= UI.dropButton.y + UI.dropButton.h) {
         const events = world.hardDrop();
         sounds.land();
-        if (events & EVENT_CLEAR) sounds.clear(3);
+        if (events & EVENT_CLEAR) {
+          const length = world.state.wordsFound.length > 0 ? world.state.wordsFound[0].text.length : 3;
+          sounds.clear(length, clearStep());
+          announce(clearAnnouncement());
+        }
         if (events & EVENT_OVER) endGame();
         targetCol = null;
         continue;
@@ -202,8 +236,8 @@ function runGame() {
     const events = world.step(STEP, 0, input.softDrop());
     if (events & EVENT_CLEAR) {
       const length = state.wordsFound.length > 0 ? state.wordsFound[0].text.length : 3;
-      sounds.clear(length);
-      announce(`Word found: ${state.wordsFound.length > 0 ? state.wordsFound[0].text : ''}. Score ${state.score}.`);
+      sounds.clear(length, clearStep());
+      announce(clearAnnouncement());
     }
     if (events & EVENT_LEVEL) sounds.level();
     if (events & EVENT_OVER) endGame();
