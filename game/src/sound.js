@@ -40,9 +40,12 @@ export const sounds = {
   land() {
     tone(180, 0, 0.07, 'triangle', 0.06);
   },
-  clear(wordLength) {
+  clear(wordLength, step = 0) {
+    // Each step of a chain, combo or power row lifts the chime two semitones, so a big
+    // clear sounds like it is building — the way cascade games climb their pitch.
+    const lift = Math.pow(2, (step * 2) / 12);
     const notes = [523, 659, 784, 1047];
-    for (let i = 0; i < Math.min(wordLength, 4); i += 1) tone(notes[i], i * 0.06, 0.16, 'sine', 0.12);
+    for (let i = 0; i < Math.min(wordLength, 4); i += 1) tone(notes[i] * lift, i * 0.06, 0.16, 'sine', 0.12);
   },
   level() {
     tone(392, 0, 0.12, 'sine', 0.1);
