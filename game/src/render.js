@@ -4,7 +4,7 @@
 // found so far on the right. The title screen carries the full rules and controls, so the
 // screenshots teach the game, and the game-over screen shows the final score and the words.
 
-import { BOARD, FONT, PALETTE, UI, VIEW, WORDS_PER_LEVEL, wordPoints } from './config.js';
+import { BOARD, FONT, PALETTE, POWER_LETTERS, UI, VIEW, WORDS_PER_LEVEL, wordPoints } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -32,7 +32,18 @@ function tileXY(col, row) {
 }
 
 function tileColor(letter) {
+  if (POWER_LETTERS.has(letter)) return '#ffb703';
   return VOWELS.has(letter) ? PALETTE.vowel : PALETTE.consonant;
+}
+
+/** The highest occupied row on the board, or -1 when it is empty. */
+function highestRow(state) {
+  for (let row = 0; row < BOARD.rows; row += 1) {
+    for (let col = 0; col < BOARD.cols; col += 1) {
+      if (state.grid[row][col] !== null) return row;
+    }
+  }
+  return -1;
 }
 
 export function createRenderer(canvas) {
@@ -75,28 +86,50 @@ export function createRenderer(canvas) {
   function drawTile(x, y, letter, opts = {}) {
     const size = opts.size ?? BOARD.tile;
     const r = opts.radius ?? TILE_R;
+    const power = POWER_LETTERS.has(letter);
     ctx.fillStyle = opts.fill ?? tileColor(letter);
     roundRect(ctx, x, y, size, size, r);
     ctx.fill();
-    ctx.strokeStyle = opts.edge ?? PALETTE.tileEdge;
-    ctx.lineWidth = opts.edgeWidth ?? 2;
+    ctx.strokeStyle = opts.edge ?? (power ? '#d98e00' : PALETTE.tileEdge);
+    ctx.lineWidth = opts.edgeWidth ?? (power ? 3 : 2);
     ctx.stroke();
     ctx.fillStyle = opts.text ?? PALETTE.tileText;
     ctx.font = `800 ${Math.round(size * 0.52)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(letter, x + size / 2, y + size / 2 + 1);
+    if (power) {
+      ctx.fillStyle = '#7a4d00';
+      ctx.font = `800 ${Math.round(size * 0.26)}px ${FONT}`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillText('★', x + size - 4, y + 3);
+    }
   }
 
   function drawBoard(state, hint) {
     const boardW = BOARD.cols * BOARD.tile + (BOARD.cols - 1) * BOARD.gap;
     const boardH = BOARD.rows * BOARD.tile + (BOARD.rows - 1) * BOARD.gap;
+    // Danger: the stack has reached the top three rows, so the board edge pulses red.
+    const top = highestRow(state);
+    const danger = !state.over && top >= 0 && top <= 2;
     ctx.fillStyle = PALETTE.board;
     roundRect(ctx, BOARD.x - 12, BOARD.y - 12, boardW + 24, boardH + 24, 16);
     ctx.fill();
-    ctx.strokeStyle = PALETTE.boardEdge;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    if (danger) {
+      const pulse = 0.45 + 0.35 * Math.sin(Date.now() / 180);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = PALETTE.bad;
+      ctx.lineWidth = 4;
+      roundRect(ctx, BOARD.x - 12, BOARD.y - 12, boardW + 24, boardH + 24, 16);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = PALETTE.boardEdge;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
 
     // Empty cells.
     for (let row = 0; row < BOARD.rows; row += 1) {
@@ -172,12 +205,26 @@ export function createRenderer(canvas) {
     if (hint && hint.cells.length > 0) {
       text(`▼ ${hint.word} = ${hint.points} pts — drop it!`, BOARD.x + boardW / 2, BOARD.y + boardH + 34, 20, PALETTE.good, 'center', 700);
     }
+    if (danger) {
+      const pulse = 0.65 + 0.35 * Math.sin(Date.now() / 180);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      text('⚠ STACK HIGH — clear a word fast!', BOARD.x + boardW / 2, BOARD.y + boardH + 60, 19, PALETTE.bad, 'center', 800);
+      ctx.restore();
+    }
   }
 
   function drawTopBar(state, best) {
     text('LETTERFALL', 24, 48, 30, PALETTE.text, 'left', 800);
     text('steer the letters · spell the words', 24, 72, 15, PALETTE.muted, 'left', 500);
     text(`SCORE  ${state.score}`, 640, 50, 30, PALETTE.text, 'center', 800);
+    if (state.combo >= 2) {
+      const pulse = 0.75 + 0.25 * Math.sin(Date.now() / 200);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      text(`COMBO ×${state.combo}`, 640, 78, 19, PALETTE.accent, 'center', 800);
+      ctx.restore();
+    }
     text(`LEVEL ${state.level}   ·   BEST ${Math.max(best, state.score)}`, 1256, 42, 18, PALETTE.muted, 'right', 600);
     text(`${state.wordsCleared} words cleared`, 1256, 68, 15, PALETTE.muted, 'right', 500);
   }
@@ -212,7 +259,16 @@ export function createRenderer(canvas) {
     }
     text('7–8 letters', p.x + 20, y, 16, PALETTE.text, 'left', 600);
     text('490–640 pts', p.x + p.w - 20, y, 16, PALETTE.clear, 'right', 700);
-    y += 40;
+    y += 28;
+    text('POWER Q J X Z', p.x + 20, y, 16, '#ffb703', 'left', 700);
+    text('clears the row', p.x + p.w - 20, y, 15, PALETTE.muted, 'right', 500);
+    y += 22;
+    text('COMBO ×2+', p.x + 20, y, 16, PALETTE.accent, 'left', 700);
+    text('+50 × combo × level', p.x + p.w - 20, y, 15, PALETTE.muted, 'right', 500);
+    y += 22;
+    text('CHAIN ×2, ×3…', p.x + 20, y, 16, PALETTE.good, 'left', 700);
+    text('falling tiles re-spell', p.x + p.w - 20, y, 15, PALETTE.muted, 'right', 500);
+    y += 30;
     const intoLevel = state.wordsCleared % WORDS_PER_LEVEL;
     text(`NEXT LEVEL  ${intoLevel}/${WORDS_PER_LEVEL} words`, p.x + 20, y, 14, PALETTE.muted, 'left', 700);
     y += 14;
@@ -268,26 +324,29 @@ export function createRenderer(canvas) {
     const px = 340;
     const pw = 600;
     const py = 228;
-    const ph = 288;
+    const ph = 340;
     panel(px, py, pw, ph, 'HOW TO PLAY');
     const rules = [
       '← →  or tap a column — steer the falling letter',
       '↓  soft drop · SPACE  hard drop · H  hold a letter',
       'Spell a word of 3+ letters across a row to clear it',
       'Longer words pay much more: 3 letters 90 · 5 letters 250 · 8 letters 640',
+      'Golden Q, J, X, Z are POWER letters — a word with one clears the whole row',
+      'Clear words on consecutive drops to build a COMBO for bonus points',
+      'Cleared tiles fall and can spell new words — CHAIN clears pay ×2, ×3…',
       'The rain often brings the letter a half-built word needs',
       'Every 6 words the letters fall faster — how long can you last?',
     ];
     let y = py + 82;
     for (const rule of rules) {
       text('•  ' + rule, px + 24, y, 19, PALETTE.text, 'left', 600);
-      y += 34;
+      y += 30;
     }
-    if (best > 0) text(`BEST SCORE  ${best}`, 640, 540, 22, PALETTE.clear, 'center', 700);
+    if (best > 0) text(`BEST SCORE  ${best}`, 640, 592, 22, PALETTE.clear, 'center', 700);
     const pulse = 0.65 + 0.35 * Math.sin(Date.now() / 350);
     ctx.save();
     ctx.globalAlpha = pulse;
-    text('PRESS SPACE OR CLICK TO PLAY', 640, 606, 26, PALETTE.button, 'center', 800);
+    text('PRESS SPACE OR CLICK TO PLAY', 640, 632, 26, PALETTE.button, 'center', 800);
     ctx.restore();
   }
 
@@ -342,7 +401,15 @@ export function createRenderer(canvas) {
       }
       drawTopBar(state, best);
       drawLeftPanel(state);
-      drawBoard(state, screen === SCREEN_PLAY ? hint : null);
+      // A clear shakes the board a little — bigger when the clear chained or went power.
+      if (state.shake > 0.3) {
+        ctx.save();
+        ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+        drawBoard(state, screen === SCREEN_PLAY ? hint : null);
+        ctx.restore();
+      } else {
+        drawBoard(state, screen === SCREEN_PLAY ? hint : null);
+      }
       drawRightPanel(state);
       if (screen === SCREEN_PAUSED) drawPaused();
       else if (screen === SCREEN_OVER) drawOver(state, best);
